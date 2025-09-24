@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ADBC: Caza Trámites</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    <style>
+        body {
+            font-family: 'Press Start 2P', cursive;
+            background-color: #6D1337; /* Color de fondo de la paleta */
+            color: #ECECEC;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .game-container {
+            border: 4px solid #7D1341; /* Borde de la paleta */
+            border-radius: 10px;
+            box-shadow: 0 0 20px #DC2E6A, inset 0 0 15px #DC2E6A; /* Sombra/brillo de la paleta */
+            background: #000;
+            position: relative;
+        }
+        canvas {
+            display: block;
+            background-color: #000;
+            border-radius: 6px;
+        }
+        .ui {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 20px;
+            font-size: 16px;
+            background-color: #7D1341; /* UI de la paleta */
+            border-bottom: 4px solid #A81756; /* Borde UI de la paleta */
+        }
+        #score-val, #lives-val, #level-val {
+            color: #EBBA9A; /* Color de acento de la paleta */
+        }
+        .modal {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            color: #ECECEC;
+            z-index: 10;
+        }
+        .modal h1 {
+            font-size: 2.5em;
+            color: #DC2E6A; /* Color de título de la paleta */
+            text-shadow: 0 0 10px #fff;
+            margin-bottom: 20px;
+        }
+        .modal p {
+            font-size: 1em;
+            margin-bottom: 30px;
+            line-height: 1.5;
+            max-width: 80%;
+        }
+        .modal button {
+            font-family: 'Press Start 2P', cursive;
+            padding: 15px 30px;
+            font-size: 1.2em;
+            cursor: pointer;
+            background-color: #EBBA9A; /* Color de botón de la paleta */
+            color: #6D1337; /* Color de texto de botón de la paleta */
+            border: none;
+            border-radius: 5px;
+            box-shadow: 0 5px 0 #CA9266; /* Sombra de botón de la paleta */
+            transition: all 0.1s ease-in-out;
+        }
+        .modal button:active {
+            transform: translateY(5px);
+            box-shadow: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <div class="ui">
+        <div>PUNTOS: <span id="score-val">0</span></div>
+        <div>NIVEL: <span id="level-val">1</span></div>
+        <div>NAVES: <span id="lives-val">3</span></div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+    <div id="startScreen" class="modal">
+        <h1>ADBC: Caza Trámites</h1>
+        <p>¡La Agencia Digital al rescate!<br>Elimina la burocracia y digitaliza Baja California.</p>
+        <p>Usa las flechas ⬅️ ➡️ para moverte y la [BARRA ESPACIADORA] para disparar.</p>
+        <button id="startButton">¡EMPEZAR MISIÓN!</button>
+    </div>
+    <div id="gameOverScreen" class="modal" style="display: none;">
+        <h1>MISIÓN FALLIDA</h1>
+        <p>Puntuación Final: <span id="finalScore">0</span></p>
+        <button id="restartButton">INTENTAR DE NUEVO</button>
+    </div>
+    <div id="levelCompleteScreen" class="modal" style="display: none;">
+        <h1>¡NIVEL SUPERADO!</h1>
+        <p>¡La burocracia retrocede!<br>Prepárate para la siguiente oleada.</p>
+        <button id="nextLevelButton">SIGUIENTE NIVEL</button>
+    </div>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- CONFIGURACIÓN INICIAL ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const scoreEl = document.getElementById('score-val');
+        const livesEl = document.getElementById('lives-val');
+        const levelEl = document.getElementById('level-val');
+        const finalScoreEl = document.getElementById('finalScore');
+
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const levelCompleteScreen = document.getElementById('levelCompleteScreen');
+        const startButton = document.getElementById('startButton');
+        const restartButton = document.getElementById('restartButton');
+        const nextLevelButton = document.getElementById('nextLevelButton');
+
+        let canvasWidth = 800;
+        let canvasHeight = 600;
+        canvas.width = canvasWidth;
+        canvas.height = canvasHeight;
+
+        let score = 0;
+        let lives = 3;
+        let level = 1;
+        let gameOver = false;
+        let gameRunning = false;
+        let animationFrameId;
+
+        // --- SONIDOS (Tone.js) ---
+        const synth = new Tone.Synth().toDestination();
+        const laserSound = () => synth.triggerAttackRelease("C5", "8n");
+        const explosionSound = () => synth.triggerAttackRelease("G2", "8n");
+        const playerHitSound = () => synth.triggerAttackRelease("C3", "4n");
+        const levelUpSound = () => {
+            const now = Tone.now();
+            synth.triggerAttackRelease("C4", "8n", now);
+            synth.triggerAttackRelease("E4", "8n", now + 0.1);
+            synth.triggerAttackRelease("G4", "8n", now + 0.2);
+        }
+
+        // --- OBJETOS DEL JUEGO ---
+        const player = {
+            x: canvasWidth / 2 - 25,
+            y: canvasHeight - 60,
+            width: 50,
+            height: 40,
+            speed: 8,
+            dx: 0,
+            bullets: [],
+            shootCooldown: 15, // frames
+            shootTimer: 0
+        };
+
+        const tramitesBurocraticos = [
+            "PAPELEO", "SELLO", "COPIA", "FILA", "CITA",
+            "FORMATO X", "VENTANILLA", "REQUISITO", "INNECESARIO",
+            "LENTITUD", "BUROCRACIA"
+        ];
+        let enemies = [];
+        const enemyGrid = {
+            rows: 4,
+            cols: 8,
+            x: 70,
+            y: 50,
+            hSpacing: 80,
+            vSpacing: 50,
+            speed: 1,
+            direction: 1,
+            drop: 20
+        };
+
+        let particles = [];
+
+        // --- DIBUJO ---
+        function drawPlayer() {
+            ctx.fillStyle = '#ECECEC'; // Color de nave de la paleta
+            // Cuerpo principal
+            ctx.beginPath();
+            ctx.moveTo(player.x + player.width / 2, player.y);
+            ctx.lineTo(player.x + player.width, player.y + player.height);
+            ctx.lineTo(player.x, player.y + player.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // Logo "ADBC"
+            ctx.fillStyle = '#6D1337'; // Color de texto de la paleta
+            ctx.font = "10px 'Press Start 2P'";
+            ctx.textAlign = "center";
+            ctx.fillText("ADBC", player.x + player.width / 2, player.y + player.height - 10);
+
+            // Propulsor
+            ctx.fillStyle = '#F84F98'; // Color de propulsor de la paleta
+            ctx.fillRect(player.x + player.width / 2 - 5, player.y + player.height, 10, 10);
+        }
+
+        function drawEnemies() {
+            const cornerSize = 10;
+            enemies.forEach(enemy => {
+                // Dibujar cuerpo principal del papel
+                ctx.fillStyle = '#F2D3C6'; // Color papel de la paleta
+                ctx.strokeStyle = '#A81756'; // Color borde de la paleta
+                ctx.lineWidth = 2;
+
+                ctx.beginPath();
+                ctx.moveTo(enemy.x, enemy.y);
+                ctx.lineTo(enemy.x + enemy.width - cornerSize, enemy.y);
+                ctx.lineTo(enemy.x + enemy.width, enemy.y + cornerSize);
+                ctx.lineTo(enemy.x + enemy.width, enemy.y + enemy.height);
+                ctx.lineTo(enemy.x, enemy.y + enemy.height);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                // Dibujar esquina doblada
+                ctx.beginPath();
+                ctx.moveTo(enemy.x + enemy.width - cornerSize, enemy.y);
+                ctx.lineTo(enemy.x + enemy.width - cornerSize, enemy.y + cornerSize);
+                ctx.lineTo(enemy.x + enemy.width, enemy.y + cornerSize);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(0,0,0,0.2)'; // Sombra de la esquina
+                ctx.fill();
+
+                // Sello
+                ctx.fillStyle = '#DC2E6A'; // Color sello de la paleta
+                ctx.beginPath();
+                ctx.arc(enemy.x + enemy.width - 18, enemy.y + enemy.height - 12, 8, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Texto
+                ctx.fillStyle = '#6D1337';
+                ctx.font = "8px 'Press Start 2P'";
+                ctx.textAlign = "center";
+                ctx.fillText(enemy.text, enemy.x + enemy.width / 2 - 5, enemy.y + enemy.height / 2 + 4);
+            });
+        }
+
+        function drawBullets() {
+            player.bullets.forEach(bullet => {
+                ctx.fillStyle = '#F84F98'; // Color de bala de la paleta
+                ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+                // Efecto de brillo
+                ctx.fillStyle = 'rgba(242, 211, 198, 0.8)'; // Color brillo de la paleta
+                ctx.fillRect(bullet.x - 1, bullet.y - 1, bullet.width + 2, bullet.height + 2);
+            });
+        }
+
+        function drawParticles() {
+            particles.forEach((p, index) => {
+                p.alpha -= 0.02;
+                if (p.alpha <= 0) {
+                    particles.splice(index, 1);
+                } else {
+                    ctx.globalAlpha = p.alpha;
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(p.x, p.y, p.size, p.size);
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    ctx.globalAlpha = 1.0;
+                }
+            });
+        }
+
+        // --- LÓGICA DE ACTUALIZACIÓN ---
+        function updatePlayer() {
+            player.x += player.dx;
+
+            // Límites de pantalla
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > canvasWidth) player.x = canvasWidth - player.width;
+
+            if (player.shootTimer > 0) player.shootTimer--;
+        }
+
+        function updateEnemies() {
+            let hitEdge = false;
+            enemies.forEach(enemy => {
+                enemy.x += enemyGrid.speed * enemyGrid.direction;
+                if (enemy.x <= 0 || enemy.x + enemy.width >= canvasWidth) {
+                    hitEdge = true;
+                }
+            });
+
+            if (hitEdge) {
+                enemyGrid.direction *= -1;
+                enemies.forEach(enemy => {
+                    enemy.y += enemyGrid.drop;
+                    if(enemy.y + enemy.height >= player.y) {
+                        endGame();
+                    }
+                });
+            }
+        }
+
+        function updateBullets() {
+            player.bullets.forEach((bullet, index) => {
+                bullet.y -= bullet.speed;
+                if (bullet.y < 0) {
+                    player.bullets.splice(index, 1);
+                }
+            });
+        }
+
+        // --- COLISIONES Y CREACIÓN ---
+        function checkCollisions() {
+            // Balas del jugador vs enemigos
+            player.bullets.forEach((bullet, bIndex) => {
+                enemies.forEach((enemy, eIndex) => {
+                    if (
+                        bullet.x < enemy.x + enemy.width &&
+                        bullet.x + bullet.width > enemy.x &&
+                        bullet.y < enemy.y + enemy.height &&
+                        bullet.y + bullet.height > enemy.y
+                    ) {
+                        createExplosion(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2);
+                        enemies.splice(eIndex, 1);
+                        player.bullets.splice(bIndex, 1);
+                        score += 100;
+                        updateUI();
+                        explosionSound();
+                    }
+                });
+            });
+
+            // Enemigos vs jugador
+            enemies.forEach(enemy => {
+                if (
+                    player.x < enemy.x + enemy.width &&
+                    player.x + player.width > enemy.x &&
+                    player.y < enemy.y + enemy.height &&
+                    player.y + player.height > enemy.y
+                ) {
+                    playerHit();
+                }
+            })
+        }
+
+        function createExplosion(x, y) {
+            for (let i = 0; i < 20; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    size: Math.random() * 3 + 1,
+                    color: ['#F84F98', '#EBBA9A', '#ECECEC'][Math.floor(Math.random() * 3)],
+                    alpha: 1,
+                    vx: Math.random() * 4 - 2,
+                    vy: Math.random() * 4 - 2
+                });
+            }
+        }
+
+        function createEnemies() {
+            enemies = [];
+            for (let r = 0; r < enemyGrid.rows; r++) {
+                for (let c = 0; c < enemyGrid.cols; c++) {
+                    const text = tramitesBurocraticos[Math.floor(Math.random() * tramitesBurocraticos.length)];
+                    enemies.push({
+                        x: enemyGrid.x + c * enemyGrid.hSpacing,
+                        y: enemyGrid.y + r * enemyGrid.vSpacing,
+                        width: 70,
+                        height: 30,
+                        text: text
+                    });
+                }
+            }
+        }
+
+        function playerHit() {
+            lives--;
+            playerHitSound();
+            createExplosion(player.x + player.width / 2, player.y + player.height / 2);
+            updateUI();
+            if (lives <= 0) {
+                endGame();
+            } else {
+                // Reset player position
+                player.x = canvasWidth / 2 - player.width / 2;
+                player.y = canvasHeight - 60;
+            }
+        }
+
+        // --- CONTROLADORES DEL JUEGO ---
+        function updateUI() {
+            scoreEl.textContent = score;
+            livesEl.textContent = lives;
+            levelEl.textContent = level;
+        }
+
+        function resetGame() {
+            score = 0;
+            lives = 3;
+            level = 1;
+            player.x = canvasWidth / 2 - 25;
+            player.bullets = [];
+            enemyGrid.speed = 1;
+            createEnemies();
+            updateUI();
+        }
+
+        function startGame() {
+            Tone.start();
+            resetGame();
+            gameOver = false;
+            gameRunning = true;
+            startScreen.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            levelCompleteScreen.style.display = 'none';
+            loop();
+        }
+
+        function endGame() {
+            gameOver = true;
+            gameRunning = false;
+            cancelAnimationFrame(animationFrameId);
+            finalScoreEl.textContent = score;
+            gameOverScreen.style.display = 'flex';
+        }
+
+        function nextLevel() {
+            level++;
+            enemyGrid.speed += 0.5;
+            player.bullets = [];
+            createEnemies();
+            updateUI();
+            gameRunning = true;
+            levelCompleteScreen.style.display = 'none';
+            levelUpSound();
+            loop();
+        }
+
+        // --- BUCLE PRINCIPAL ---
+        function loop() {
+            if (!gameRunning) return;
+
+            ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+
+            drawPlayer();
+            drawEnemies();
+            drawBullets();
+            drawParticles();
+
+            updatePlayer();
+            updateEnemies();
+            updateBullets();
+
+            checkCollisions();
+
+            if (enemies.length === 0 && !gameOver) {
+                gameRunning = false;
+                levelCompleteScreen.style.display = 'flex';
+                cancelAnimationFrame(animationFrameId);
+                return;
+            }
+
+            animationFrameId = requestAnimationFrame(loop);
+        }
+
+        // --- MANEJO DE TECLADO ---
+        function keyDown(e) {
+            if (!gameRunning) return;
+            if (e.key === 'ArrowRight' || e.key === 'd') {
+                player.dx = player.speed;
+            } else if (e.key === 'ArrowLeft' || e.key === 'a') {
+                player.dx = -player.speed;
+            } else if (e.key === ' ' && player.shootTimer === 0) { // Barra espaciadora
+                laserSound();
+                player.bullets.push({
+                    x: player.x + player.width / 2 - 2.5,
+                    y: player.y,
+                    width: 5,
+                    height: 15,
+                    speed: 10
+                });
+                player.shootTimer = player.shootCooldown;
+            }
+        }
+
+        function keyUp(e) {
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'ArrowLeft' || e.key === 'a') {
+                player.dx = 0;
+            }
+        }
+
+        // --- EVENT LISTENERS ---
+        startButton.addEventListener('click', startGame);
+        restartButton.addEventListener('click', startGame);
+        nextLevelButton.addEventListener('click', nextLevel);
+        document.addEventListener('keydown', keyDown);
+        document.addEventListener('keyup', keyUp);
+    });
+</script>
+
+</body>
+</html>
+
